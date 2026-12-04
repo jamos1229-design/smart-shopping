@@ -2,6 +2,7 @@ import type { PriceRecord, Product, ShoppingListItem, Store, UserSettings } from
 import { effectiveTaxIncludedPrice } from './tax';
 import { computeUnitPrice } from './unitPrice';
 import { latestPriceByStore } from './priceAnalysis';
+import { estimateTravel, type TravelEstimate } from './travel';
 
 export interface ItemStoreOption {
   storeId: string;
@@ -192,8 +193,13 @@ export type RecommendationKind = 'single' | 'pair' | 'unlimited';
 export interface RecommendationCandidate {
   kind: RecommendationKind;
   storeCount: number;
+  /** 商品代の合計（税込） */
   total: number;
   storeIds: string[];
+  /** 移動費の概算。位置情報や燃費が未設定なら null */
+  travel: TravelEstimate | null;
+  /** 商品代＋移動費（移動費が計算できない場合は商品代のみ） */
+  grandTotal: number;
 }
 
 export interface OptimizationSummary {
@@ -217,12 +223,12 @@ export function summarizeOptimization(
   const single = singleOptions[0] ?? null;
   const bestPair = pairOptions[0] ?? null;
 
-  const candidates: RecommendationCandidate[] = [];
-  if (single) candidates.push({ kind: 'single', storeCount: 1, total: single.total, storeIds: [single.storeId] });
+  const rawCandidates: Array<Omit<RecommendationCandidate, 'travel' | 'grandTotal'>> = [];
+  if (single) rawCandidates.push({ kind: 'single', storeCount: 1, total: single.total, storeIds: [single.storeId] });
   if (bestPair)
-    candidates.push({ kind: 'pair', storeCount: 2, total: bestPair.total, storeIds: [...bestPair.storeIds] });
+    rawCandidates.push({ kind: 'pair', storeCount: 2, total: bestPair.total, storeIds: [...bestPair.storeIds] });
   if (unlimited.uncoveredItemIds.length === 0 && unlimited.storeIds.size > 0) {
-    candidates.push({
+    rawCandidates.push({
       kind: 'unlimited',
       storeCount: unlimited.storeIds.size,
       total: unlimited.total,
@@ -230,12 +236,17 @@ export function summarizeOptimization(
     });
   }
 
+  const candidates: RecommendationCandidate[] = rawCandidates.map((candidate) => {
+    const travel = estimateTravel(candidate.storeIds, stores, settings);
+    return { ...candidate, travel, grandTotal: candidate.total + (travel?.costYen ?? 0) };
+  });
+
   candidates.sort((a, b) => a.storeCount - b.storeCount);
   const deduped: RecommendationCandidate[] = [];
   for (const candidate of candidates) {
     const existing = deduped.find((c) => c.storeCount === candidate.storeCount);
     if (!existing) deduped.push(candidate);
-    else if (candidate.total < existing.total) Object.assign(existing, candidate);
+    else if (candidate.grandTotal < existing.grandTotal) Object.assign(existing, candidate);
   }
 
   let recommendation: RecommendationCandidate | null = deduped[0] ?? null;
@@ -245,7 +256,7 @@ export function summarizeOptimization(
       recommendation = candidate;
       continue;
     }
-    const savings = recommendation.total - candidate.total;
+    const savings = recommendation.grandTotal - candidate.grandTotal;
     if (savings >= settings.minSavingsPerExtraStore && candidate.storeCount <= settings.maxStoresToVisit) {
       recommendation = candidate;
     }

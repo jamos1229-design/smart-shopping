@@ -599,5 +599,81 @@ check(
   check('actual receipt price is marked as "actual" (highest priority), not "calculated"', withActual.priceKind === 'actual', withActual);
 }
 
+// --- Travel cost: a cheaper but far store must lose once gasoline is counted ---
+{
+  const { haversineKm, estimateTravel } = await import('../src/lib/travel');
+
+  const home = { lat: 33.5123, lng: 130.4321 };
+  const near = { lat: 33.5174, lng: 130.4355 };
+  const d = haversineKm(home, near);
+  check('haversine: Nakagawa home -> cosmos area is roughly 0.65km', d > 0.5 && d < 0.8, d);
+
+  const geoStores: Store[] = stores.map((s) => {
+    if (s.storeId === 'sunny') return { ...s, lat: 33.513, lng: 130.433 };
+    if (s.storeId === 'cosmos') return { ...s, lat: 33.5174, lng: 130.4355 };
+    if (s.storeId === 'lumiere') return { ...s, lat: 33.5274, lng: 130.4449 };
+    return s;
+  });
+
+  const travelSettings: UserSettings = {
+    fuelEfficiencyKmPerL: 15,
+    fuelPricePerL: 170,
+    baseLocation: { name: '自宅', address: '', lat: home.lat, lng: home.lng },
+    maxStoresToVisit: 3,
+    minSavingsPerExtraStore: 5,
+    taxRoundingMethod: 'floor',
+  };
+
+  check(
+    'travel estimate is null when store has no coordinates',
+    estimateTravel(['sunny'], stores, travelSettings) === null,
+  );
+  check(
+    'travel estimate is null when fuel settings are missing',
+    estimateTravel(['cosmos'], geoStores, settings) === null,
+  );
+  const est = estimateTravel(['cosmos'], geoStores, travelSettings);
+  check('travel estimate returns distance and cost', est !== null && est.distanceKm > 0 && est.costYen > 0, est);
+
+  const geoOptions = resolveItemOptions(items, products, priceRecords, geoStores);
+  const summaryTravel = summarizeOptimization(items, geoOptions, geoStores, travelSettings);
+  check(
+    'with travel cost, recommendation stays single (cosmos) even at a 5 yen threshold',
+    summaryTravel.recommendation?.kind === 'single' && summaryTravel.recommendation.storeIds[0] === 'cosmos',
+    summaryTravel.recommendation,
+  );
+  check(
+    'grandTotal = merchandise total + travel cost',
+    summaryTravel.recommendation !== null &&
+      summaryTravel.recommendation.grandTotal ===
+        summaryTravel.recommendation.total + (summaryTravel.recommendation.travel?.costYen ?? 0),
+    summaryTravel.recommendation,
+  );
+}
+
+// --- Data transfer: backup JSON shape and validation ---
+{
+  const { buildBackupJson, restoreBackupJson } = await import('../src/lib/dataTransfer');
+  const parsed = JSON.parse(buildBackupJson()) as { app?: string; data?: Record<string, unknown> };
+  check('backup JSON carries the app tag', parsed.app === 'smart-shopping', parsed.app);
+  check('backup JSON contains all collections', parsed.data !== undefined && Array.isArray(parsed.data.stores));
+
+  let threw = false;
+  try {
+    restoreBackupJson('{"app":"other-app","data":{}}');
+  } catch {
+    threw = true;
+  }
+  check('restore rejects a foreign file', threw);
+
+  threw = false;
+  try {
+    restoreBackupJson('{"app":"smart-shopping","data":{"chains":[]}}');
+  } catch {
+    threw = true;
+  }
+  check('restore rejects an incomplete file', threw);
+}
+
 console.log(`\n${failures === 0 ? 'ALL TESTS PASSED' : `${failures} TEST(S) FAILED`}`);
 process.exit(failures === 0 ? 0 : 1);

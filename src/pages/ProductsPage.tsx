@@ -115,6 +115,7 @@ export function ProductsPage() {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [categoryQuery, setCategoryQuery] = useState('');
+  const [quickCategoryName, setQuickCategoryName] = useState('');
   const [scanMode, setScanMode] = useState<ScanMode | null>(null);
   const [lookupNotice, setLookupNotice] = useState<LookupNotice>(null);
 
@@ -224,10 +225,6 @@ export function ProductsPage() {
       setDetailProductId(existing.productId);
       return;
     }
-    if (categories.length === 0) {
-      alert('この商品はまだ登録されていません。先にカテゴリーを追加してください。');
-      return;
-    }
     const fresh = {
       ...emptyProduct(
         categoryFilter !== 'all' ? categoryFilter : (categories[0]?.categoryId ?? ''),
@@ -242,6 +239,7 @@ export function ProductsPage() {
   function closeProductForm() {
     setEditingProduct(null);
     setLookupNotice(null);
+    setQuickCategoryName('');
   }
 
   function handleSaveProduct() {
@@ -383,7 +381,6 @@ export function ProductsPage() {
               type="button"
               className="toolbar-btn toolbar-btn-primary"
               aria-label="商品を追加"
-              disabled={categories.length === 0}
               onClick={() => {
                 const categoryId = categoryFilter !== 'all' ? categoryFilter : (categories[0]?.categoryId ?? '');
                 setEditingProduct(emptyProduct(categoryId, suggestedTaxCategoryIdFor(categoryId)));
@@ -394,7 +391,7 @@ export function ProductsPage() {
           </div>
           {categories.length === 0 && (
             <p className="muted" style={{ textAlign: 'center', margin: '0 0 10px' }}>
-              商品を追加するには、先にカテゴリーを追加してください
+              カテゴリーは、商品の登録画面の中でも作れます
             </p>
           )}
 
@@ -598,6 +595,33 @@ export function ProductsPage() {
               placeholder="カテゴリー名で検索"
               options={categories.map((c) => ({ value: c.categoryId, label: c.name }))}
             />
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <input
+                type="text"
+                value={quickCategoryName}
+                onChange={(e) => setQuickCategoryName(e.target.value)}
+                placeholder="新しいカテゴリー名（例: 牛乳）"
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const name = quickCategoryName.trim();
+                  if (!name) return;
+                  const category = { categoryId: generateId(), name, memo: '' };
+                  saveCategory(category);
+                  setEditingProduct({ ...editingProduct, categoryId: category.categoryId });
+                  setQuickCategoryName('');
+                }}
+              >
+                追加して選ぶ
+              </button>
+            </div>
+            {categories.length === 0 && (
+              <p className="muted" style={{ marginTop: 6 }}>
+                カテゴリーがまだありません。上の欄に名前を入れて「追加して選ぶ」を押してください。
+              </p>
+            )}
           </div>
           <div className="row">
             <div className="field">

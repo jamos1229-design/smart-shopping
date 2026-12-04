@@ -58,7 +58,17 @@ export function TodayPage() {
       {summary.recommendation ? (
         <div className="recommend-hero">
           <div className="price-sub">おすすめの組み合わせ（{KIND_LABEL[summary.recommendation.kind]}）</div>
-          <div className="price-big">{formatYen(summary.recommendation.total)}</div>
+          <div className="price-big">{formatYen(summary.recommendation.grandTotal)}</div>
+          {summary.recommendation.travel ? (
+            <div className="price-sub" style={{ marginTop: 6 }}>
+              商品代 {formatYen(summary.recommendation.total)} ＋ 移動費（概算）{' '}
+              {formatYen(summary.recommendation.travel.costYen)}（約{summary.recommendation.travel.distanceKm}km）
+            </div>
+          ) : (
+            <div className="price-sub" style={{ marginTop: 6 }}>
+              商品代の合計です。設定で自宅の位置と燃費・ガソリン単価を入れると、移動費込みで比べられます。
+            </div>
+          )}
           <div className="price-sub" style={{ marginTop: 6 }}>
             {summary.recommendation.storeIds.map(storeName).join(' ＋ ')}
           </div>
@@ -81,12 +91,13 @@ export function TodayPage() {
       )}
 
       <div className="card">
-        <h2>店舗数ごとの比較（税込商品代）</h2>
+        <h2>店舗数ごとの比較</h2>
         <table className="compare-table">
           <thead>
             <tr>
               <th>店舗数</th>
-              <th>合計</th>
+              <th>商品代</th>
+              <th>移動費込み</th>
               <th>おすすめとの差</th>
             </tr>
           </thead>
@@ -103,18 +114,26 @@ export function TodayPage() {
                   )}
                 </td>
                 <td>{formatYen(candidate.total)}</td>
+                <td>{candidate.travel ? formatYen(candidate.grandTotal) : '―'}</td>
                 <td>
                   {summary.recommendation && candidate.kind !== summary.recommendation.kind
-                    ? formatYenSigned(candidate.total - summary.recommendation.total)
+                    ? formatYenSigned(candidate.grandTotal - summary.recommendation.grandTotal)
                     : '-'}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {summary.single && summary.recommendation && summary.single.total !== summary.recommendation.total && (
+        {summary.single && summary.recommendation && summary.recommendation.kind !== 'single' && (
           <p className="muted" style={{ marginTop: 8 }}>
-            1店舗だけの場合より {formatYen(summary.single.total - summary.recommendation.total)} お得です。
+            {summary.recommendation.travel
+              ? `1店舗だけの場合（移動費込み ${formatYen(
+                  (summary.allCandidates.find((c) => c.kind === 'single')?.grandTotal ?? 0) || 0,
+                )}）より ${formatYen(
+                  (summary.allCandidates.find((c) => c.kind === 'single')?.grandTotal ?? 0) -
+                    summary.recommendation.grandTotal,
+                )} お得です。`
+              : `1店舗だけの場合より ${formatYen(summary.single.total - summary.recommendation.total)} お得です。`}
           </p>
         )}
       </div>

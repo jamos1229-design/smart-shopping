@@ -38,6 +38,7 @@ export function StoresPage() {
   const [chainModalOpen, setChainModalOpen] = useState(false);
   const [newChainName, setNewChainName] = useState('');
   const [editingStore, setEditingStore] = useState<Store | null>(null);
+  const [displayNameManual, setDisplayNameManual] = useState(false);
   const [addingChainId, setAddingChainId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
 
@@ -76,7 +77,14 @@ export function StoresPage() {
 
   function startAddStore(chain: Chain) {
     setAddingChainId(chain.chainId);
+    setDisplayNameManual(false);
     setEditingStore(emptyStore(chain.chainId, chain.name));
+  }
+
+  function startEditStore(store: Store) {
+    setAddingChainId(null);
+    setDisplayNameManual(true);
+    setEditingStore(store);
   }
 
   function handleSaveStore() {
@@ -170,7 +178,7 @@ export function StoresPage() {
 
           {chainStores.map((store) => (
             <div className="list-row" key={store.storeId}>
-              <button type="button" className="row-link" onClick={() => setEditingStore(store)}>
+              <button type="button" className="row-link" onClick={() => startEditStore(store)}>
                 <div className="item-name">
                   {store.isFavorite ? '★ ' : ''}
                   {store.displayName}
@@ -185,7 +193,7 @@ export function StoresPage() {
                   type="button"
                   className="icon-btn"
                   aria-label={`${store.displayName}を編集`}
-                  onClick={() => setEditingStore(store)}
+                  onClick={() => startEditStore(store)}
                 >
                   ✎
                 </button>
@@ -240,7 +248,9 @@ export function StoresPage() {
                 setEditingStore({
                   ...editingStore,
                   branchName: e.target.value,
-                  displayName: editingStore.displayName || `${editingStore.chainName}${e.target.value}`,
+                  displayName: displayNameManual
+                    ? editingStore.displayName
+                    : `${editingStore.chainName}${e.target.value}`,
                 })
               }
               placeholder="○○店"
@@ -252,7 +262,10 @@ export function StoresPage() {
             <input
               type="text"
               value={editingStore.displayName}
-              onChange={(e) => setEditingStore({ ...editingStore, displayName: e.target.value })}
+              onChange={(e) => {
+                setDisplayNameManual(true);
+                setEditingStore({ ...editingStore, displayName: e.target.value });
+              }}
               placeholder={`${editingStore.chainName}○○店`}
             />
           </div>
@@ -318,6 +331,29 @@ export function StoresPage() {
               />
             </div>
           </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ marginBottom: 12 }}
+            onClick={() => {
+              if (!navigator.geolocation) {
+                alert('この端末では現在地を取得できません');
+                return;
+              }
+              navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                  setEditingStore({
+                    ...editingStore,
+                    lat: Math.round(pos.coords.latitude * 1e6) / 1e6,
+                    lng: Math.round(pos.coords.longitude * 1e6) / 1e6,
+                  });
+                },
+                () => alert('現在地を取得できませんでした。位置情報の許可を確認してください'),
+              );
+            }}
+          >
+            現在地を使う（お店にいる時）
+          </button>
           <div className="field">
             <label>営業時間</label>
             <input

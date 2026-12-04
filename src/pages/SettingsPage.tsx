@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAppData } from '../state/AppDataContext';
 import { Modal } from '../components/Modal';
 import { generateId, todayISODate } from '../lib/id';
 import { formatDate, formatPercent } from '../lib/format';
+import { buildBackupJson, restoreBackupJson } from '../lib/dataTransfer';
 import type { TaxRate, TaxRoundingMethod } from '../types';
 
 const ROUNDING_LABEL: Record<TaxRoundingMethod, string> = {
@@ -35,6 +36,31 @@ export function SettingsPage() {
     alert('設定を保存しました');
   }
 
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  function handleExportData() {
+    const json = buildBackupJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `smart-shopping-backup-${todayISODate()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleImportData(file: File) {
+    if (!confirm('今のデータは、読み込むファイルの内容で置き換わります。よろしいですか？')) return;
+    try {
+      const text = await file.text();
+      restoreBackupJson(text);
+      alert('データを読み込みました');
+      window.location.reload();
+    } catch {
+      alert('読み込めませんでした。このアプリで書き出したファイルを選び直してください');
+    }
+  }
+
   return (
     <div>
       <div className="section-title">買い物の設定</div>
@@ -60,7 +86,7 @@ export function SettingsPage() {
       </div>
 
       <div className="card">
-        <h2>車・ガソリン（将来のガソリン代計算用）</h2>
+        <h2>車・ガソリン（移動費の計算に使います）</h2>
         <div className="row">
           <div className="field">
             <label>燃費（km/L）</label>
@@ -86,7 +112,7 @@ export function SettingsPage() {
       </div>
 
       <div className="card">
-        <h2>基準地点（将来の距離計算用）</h2>
+        <h2>基準地点（距離の計算に使います）</h2>
         <div className="field">
           <label>名称</label>
           <input
@@ -104,6 +130,67 @@ export function SettingsPage() {
             onChange={(e) => setForm({ ...form, baseLocation: { ...form.baseLocation, address: e.target.value } })}
           />
         </div>
+        <div className="row">
+          <div className="field">
+            <label>緯度</label>
+            <input
+              type="number"
+              step="any"
+              value={form.baseLocation.lat ?? ''}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  baseLocation: { ...form.baseLocation, lat: e.target.value === '' ? null : Number(e.target.value) },
+                })
+              }
+              placeholder="33.5123"
+            />
+          </div>
+          <div className="field">
+            <label>経度</label>
+            <input
+              type="number"
+              step="any"
+              value={form.baseLocation.lng ?? ''}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  baseLocation: { ...form.baseLocation, lng: e.target.value === '' ? null : Number(e.target.value) },
+                })
+              }
+              placeholder="130.4321"
+            />
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => {
+            if (!navigator.geolocation) {
+              alert('この端末では現在地を取得できません');
+              return;
+            }
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                setForm({
+                  ...form,
+                  baseLocation: {
+                    ...form.baseLocation,
+                    lat: Math.round(pos.coords.latitude * 1e6) / 1e6,
+                    lng: Math.round(pos.coords.longitude * 1e6) / 1e6,
+                  },
+                });
+                alert('現在地を緯度・経度に入れました。「設定を保存する」を押してください');
+              },
+              () => alert('現在地を取得できませんでした。位置情報の許可を確認してください'),
+            );
+          }}
+        >
+          現在地を使う
+        </button>
+        <p className="muted" style={{ marginTop: 6 }}>
+          緯度・経度と各店舗の緯度・経度が入ると、「今日」タブで移動費（ガソリン代）込みの比較ができます。距離は直線距離からの概算です。
+        </p>
       </div>
 
       <div className="card">
@@ -125,6 +212,32 @@ export function SettingsPage() {
       <button type="button" className="btn btn-primary" onClick={handleSaveSettings}>
         設定を保存する
       </button>
+
+      <div className="section-title">データの書き出し・読み込み</div>
+      <div className="card">
+        <p className="muted" style={{ marginBottom: 10 }}>
+          データはこの端末の中にだけ保存されます。機種変更の前に「書き出し」でファイルに保存し、新しい端末で「読み込み」をすると、そのまま引き継げます。
+        </p>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" className="btn btn-secondary" onClick={handleExportData}>
+            書き出し（ファイルに保存）
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => importFileRef.current?.click()}>
+            読み込み（ファイルから戻す）
+          </button>
+        </div>
+        <input
+          ref={importFileRef}
+          type="file"
+          accept="application/json,.json"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void handleImportData(file);
+          }}
+        />
+      </div>
 
       <div className="section-title">税率マスター設定</div>
       {!taxUnlocked ? (
