@@ -3,6 +3,7 @@ import { Modal } from './Modal';
 import { SearchableSelect } from './SearchableSelect';
 import { useAppData } from '../state/AppDataContext';
 import { calculatePriceBreakdown, findApplicableTaxRate, listActiveRateOptions } from '../lib/tax';
+import { buildSharedRow, isSharedConfigured, loadSharedSettings, postSharedPrice } from '../lib/sharedPrices';
 import { formatYen, formatPercent } from '../lib/format';
 import { generateId, todayISODate } from '../lib/id';
 import type { InputPriceType, PriceRecord, PriceType, Product } from '../types';
@@ -78,6 +79,12 @@ export function PriceFormModal({ product, onClose, editingRecord }: PriceFormMod
       createdAt: editingRecord?.createdAt ?? new Date().toISOString(),
     };
     savePriceRecord(record);
+    // 共有がオンなら「みんなの価格」にも書く（失敗しても本体の保存はそのまま）
+    const shared = loadSharedSettings();
+    if (isSharedConfigured() && shared.enabled && shared.nickname.trim() !== '') {
+      const store = stores.find((s) => s.storeId === storeId);
+      void postSharedPrice(buildSharedRow(record, product, store, shared.nickname));
+    }
     onClose();
   }
 

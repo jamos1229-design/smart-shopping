@@ -675,5 +675,24 @@ check(
   check('restore rejects an incomplete file', threw);
 }
 
+// --- Shared prices: row building and per-product filtering ---
+{
+  const { buildSharedRow, sharedPricesForProduct, isSharedConfigured } = await import('../src/lib/sharedPrices');
+  const milk = products.find((p) => p.productId === 'milk')!;
+  const record = priceRecords.find((r) => r.priceRecordId === 'p2')!; // milk @ cosmos 178
+  const cosmos = stores.find((s) => s.storeId === 'cosmos');
+  const row = buildSharedRow(record, milk, cosmos, ' ゆきはる ');
+  check('shared row carries store display name and tax-included price', row.store_display_name === 'cosmos店' && row.tax_included_price === 178, row);
+  check('shared row trims the contributor nickname', row.contributor === 'ゆきはる', row);
+  check('shared prices are configured with the project keys', isSharedConfigured() === true);
+
+  const sharedList = [
+    { id: 's1', created_at: '', jan_code: '', product_name: 'テスト牛乳', store_display_name: 'A店', tax_included_price: 170, confirmed_date: '2026-06-01', contributor: 'a' },
+    { id: 's2', created_at: '', jan_code: '', product_name: '別の商品', store_display_name: 'B店', tax_included_price: 100, confirmed_date: '2026-06-01', contributor: 'b' },
+  ];
+  const filtered = sharedPricesForProduct(sharedList, milk);
+  check('shared prices filter by product name when JAN is empty', filtered.length === 1 && filtered[0].id === 's1', filtered);
+}
+
 console.log(`\n${failures === 0 ? 'ALL TESTS PASSED' : `${failures} TEST(S) FAILED`}`);
 process.exit(failures === 0 ? 0 : 1);

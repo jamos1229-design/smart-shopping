@@ -4,6 +4,12 @@ import { Modal } from '../components/Modal';
 import { generateId, todayISODate } from '../lib/id';
 import { formatDate, formatPercent } from '../lib/format';
 import { buildBackupJson, restoreBackupJson } from '../lib/dataTransfer';
+import {
+  isSharedConfigured,
+  loadSharedSettings,
+  saveSharedSettings,
+  type SharedSettings,
+} from '../lib/sharedPrices';
 import type { TaxRate, TaxRoundingMethod } from '../types';
 
 const ROUNDING_LABEL: Record<TaxRoundingMethod, string> = {
@@ -28,6 +34,12 @@ function emptyTaxRate(taxCategoryId: string): TaxRate {
 export function SettingsPage() {
   const { userSettings, saveUserSettings, taxCategories, taxRates, saveTaxRate, removeTaxRate } = useAppData();
   const [form, setForm] = useState(userSettings);
+  const [sharedForm, setSharedForm] = useState<SharedSettings>(() => loadSharedSettings());
+
+  function updateShared(next: SharedSettings) {
+    setSharedForm(next);
+    saveSharedSettings(next);
+  }
   const [taxUnlocked, setTaxUnlocked] = useState(false);
   const [editingRate, setEditingRate] = useState<TaxRate | null>(null);
 
@@ -237,6 +249,44 @@ export function SettingsPage() {
             if (file) void handleImportData(file);
           }}
         />
+      </div>
+
+      <div className="section-title">みんなで値段を教え合う</div>
+      <div className="card">
+        {isSharedConfigured() ? (
+          <>
+            <p className="muted" style={{ marginBottom: 10 }}>
+              オンにすると、自分が登録した価格が「みんなの価格」に載り、他の人の価格も商品の画面で見られるようになります。載るのは商品名・店名・価格・日付と、ここで決めるニックネームだけです。
+            </p>
+            <div className="field">
+              <label>ニックネーム（価格と一緒に表示されます）</label>
+              <input
+                type="text"
+                value={sharedForm.nickname}
+                onChange={(e) => updateShared({ ...sharedForm, nickname: e.target.value })}
+                placeholder="例: ゆきはる"
+              />
+            </div>
+            <div className="chip-group">
+              <button
+                type="button"
+                className={`chip ${sharedForm.enabled ? 'active' : ''}`}
+                onClick={() => updateShared({ ...sharedForm, enabled: !sharedForm.enabled })}
+              >
+                {sharedForm.enabled ? '共有オン' : '共有オフ'}
+              </button>
+            </div>
+            {sharedForm.enabled && sharedForm.nickname.trim() === '' && (
+              <p className="muted" style={{ marginTop: 6 }}>
+                ニックネームを入れると共有が始まります。
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="muted">
+            共有の置き場（サーバー）の接続がまだです。接続が終わると、ここでニックネームとオン・オフを設定できるようになります。
+          </p>
+        )}
       </div>
 
       <div className="section-title">税率マスター設定</div>

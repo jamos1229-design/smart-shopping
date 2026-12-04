@@ -1,8 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal } from './Modal';
 import { PriceFormModal } from './PriceFormModal';
 import { useAppData } from '../state/AppDataContext';
 import { analyzeProductPrices, latestPriceByStore } from '../lib/priceAnalysis';
+import {
+  fetchSharedPrices,
+  isSharedConfigured,
+  sharedPricesForProduct,
+  type SharedPrice,
+} from '../lib/sharedPrices';
 import { computeUnitPrice, COMPARISON_UNIT_LABELS } from '../lib/unitPrice';
 import { effectiveTaxIncludedPrice } from '../lib/tax';
 import { formatYen, formatDate } from '../lib/format';
@@ -30,6 +36,18 @@ export function ProductDetailSheet({ productId, onClose, onEdit, onDelete }: Pro
   } = useAppData();
   const [priceFormOpen, setPriceFormOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<PriceRecord | null>(null);
+  const [sharedPrices, setSharedPrices] = useState<SharedPrice[] | null>(null);
+
+  useEffect(() => {
+    if (!isSharedConfigured()) return;
+    let cancelled = false;
+    void fetchSharedPrices().then((rows) => {
+      if (!cancelled) setSharedPrices(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId]);
 
   const product = products.find((p) => p.productId === productId);
   const records = useMemo(() => priceRecords.filter((r) => r.productId === productId), [priceRecords, productId]);
@@ -44,6 +62,7 @@ export function ProductDetailSheet({ productId, onClose, onEdit, onDelete }: Pro
 
   if (!product) return null;
   const categoryName = categories.find((c) => c.categoryId === product.categoryId)?.name ?? '未分類';
+  const sharedForThis = sharedPrices ? sharedPricesForProduct(sharedPrices, product) : [];
 
   return (
     <Modal title={product.name} onClose={onClose}>
@@ -154,6 +173,30 @@ export function ProductDetailSheet({ productId, onClose, onEdit, onDelete }: Pro
           </div>
         )}
       </div>
+
+      {isSharedConfigured() && (
+        <div className="card">
+          <h2>みんなの価格</h2>
+          {sharedPrices === null ? (
+            <p className="muted">読み込み中…</p>
+          ) : sharedForThis.length === 0 ? (
+            <p className="muted">まだ共有された価格はありません。</p>
+          ) : (
+            sharedForThis.slice(0, 10).map((row) => (
+              <div className="list-row" key={row.id}>
+                <div>
+                  <div className="item-name">{row.store_display_name}</div>
+                  <div className="muted">
+                    {formatDate(row.confirmed_date)}
+                    {row.contributor ? ` ・ ${row.contributor}さん` : ''}
+                  </div>
+                </div>
+                <div>{formatYen(row.tax_included_price)}</div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       <div className="card">
         <h2>価格履歴</h2>
