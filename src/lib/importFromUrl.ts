@@ -37,8 +37,8 @@ export function guessCategory(name: string): { category: string; comparisonUnit:
     [/玉子|卵|たまご/, '卵', 'per1piece', '個'],
     [/キャノーラ|オリーブオイル|サラダ油|ごま油|調理油|食用油/, '調味料・油', 'per100ml', 'ml'],
     [/だし|出汁|醤油|味噌|みそ|砂糖|塩|酢|みりん|料理酒|ケチャップ|マヨネーズ(?!カツ)|ソース|ドレッシング|コンソメ|鶏ガラ|片栗粉|小麦粉|パン粉/, '調味料・油', 'per100g', 'g'],
-    [/アクエリアス|カルピス|ポカリスエット|お茶|緑茶|麦茶|コーヒー|紅茶|ジュース|コーラ|サイダー|牛乳|豆乳|飲料|水$|ミネラルウォーター/, '飲料', 'per100ml', 'ml'],
-    [/プリン|ゼリー|ヨーグルト|アイス|ケーキ|チョコ|クッキー|ビスケット|キャンディ|グミ|お菓子|スナック|ポテトチップス|ポテチ/, 'デザート・お菓子', 'per100g', 'g'],
+    [/アクエリアス|カルピス|ポカリスエット|お茶|緑茶|麦茶|コーヒー|カフェラテ|ラテ|RAINIER|紅茶|ジュース|コーラ|サイダー|牛乳|豆乳|飲料|水$|ミネラルウォーター/i, '飲料', 'per100ml', 'ml'],
+    [/プリン|ゼリー|ヨーグルト|アイス|ケーキ|チョコ|クッキー|ビスケット|キャンディ|グミ|お菓子|スナック|ポテトチップス|ポテチ|シスコーン|シリアル|グラノーラ/, 'デザート・お菓子', 'per100g', 'g'],
     [/チキン|唐揚げ|からあげ|カツ|コロッケ|ミートボール|ハンバーグ|蒲鉾|かまぼこ|ちくわ|ウインナー|ウィンナー|ソーセージ|ハム|ベーコン|餃子|シュウマイ|焼売|惣菜|弁当|おにぎり|サンドイッチ/, '惣菜', 'per100g', 'g'],
     [/餅|もち|米|ご飯|ごはん|パン|麺|うどん|そば|ラーメン|パスタ|スパゲッティ/, '餅・米・麺', 'per100g', 'g'],
     [/ナメコ|なめこ|しめじ|えのき|しいたけ|椎茸|まいたけ|エリンギ|ハナショウブ|野菜|キャベツ|白菜|レタス|トマト|きゅうり|なす|茄子|ピーマン|玉ねぎ|たまねぎ|じゃがいも|にんじん|大根|ほうれん草|小松菜|ブロッコリー|もやし|ねぎ|長ねぎ|にんにく|しょうが|生姜/, '野菜', 'per100g', 'g'],
@@ -307,37 +307,81 @@ function importPayload(payload: ImportPayload): ImportResult {
 }
 
 /**
- * 既に取り込んでしまった商品のカテゴリーと比較単位を直す（冪等）。
- * 価格記録の memo「リンク取り込み」で特定できる商品だけを対象にし、
- * 手登録の商品には触らない。AppDataProvider の初期化前に呼ぶこと。
+ * 推定カテゴリーと「同じ意味」とみなす既存カテゴリー名。
+ * ユーザーが手で付けた別名（飲み物・お菓子など）を上書きしないため。
  */
-export function repairImportedProducts(): number {
-  const importedIds = new Set(
-    priceRecordsRepo.list().filter((r) => r.memo === 'リンク取り込み').map((r) => r.productId),
-  );
-  if (importedIds.size === 0) return 0;
-  const categories = categoriesRepo.list();
-  let fixed = 0;
-  for (const product of productsRepo.list()) {
-    if (!importedIds.has(product.productId)) continue;
+const CATEGORY_ALIASES: Record<string, string[]> = {
+  '飲料': ['飲料', '飲み物', 'ドリンク', '飲物'],
+  'デザート・お菓子': ['デザート・お菓子', 'デザート', 'お菓子', 'スイーツ', '菓子', '朝食'],
+  '卵': ['卵', 'たまご', '玉子'],
+  '洗剤・日用品': ['洗剤・日用品', '洗剤', '日用品'],
+  '調味料・油': ['調味料・油', '調味料', '油'],
+  '餅・米・麺': ['餅・米・麺', '米・麺', '主食'],
+  '魚・海鮮': ['魚・海鮮', '魚', '海鮮', '鮮魚'],
+  '豆腐・大豆製品': ['豆腐・大豆製品', '豆腐', '大豆製品'],
+};
+
+export interface CategoryRepairPlan {
+  newCategories: Category[];
+  updatedProducts: Product[];
+}
+
+/**
+ * 全商品について、推定カテゴリーが今のカテゴリーと明らかに違う場合だけ直す計画を立てる
+ * （純粋関数・テスト対象）。
+ * - 推定が「その他」の商品は触らない（手で付けたカテゴリーを守る）
+ * - 今のカテゴリーが推定と同義（別名含む）なら触らない（比較単位も含め手設定を守る）
+ * - 直す場合は比較単位と容量単位も推定に合わせる
+ * 適用後にもう一度呼んでも更新が0件になる（冪等）。
+ */
+export function planCategoryRepairs(products: Product[], existingCategories: Category[]): CategoryRepairPlan {
+  const categories = [...existingCategories];
+  const newCategories: Category[] = [];
+  const updatedProducts: Product[] = [];
+
+  const resolveCategory = (guessedName: string): Category => {
+    const aliases = CATEGORY_ALIASES[guessedName] ?? [guessedName];
+    const found = categories.find((c) => aliases.includes(c.name));
+    if (found) return found;
+    const category: Category = { categoryId: generateId(), name: guessedName, memo: '' };
+    categories.push(category);
+    newCategories.push(category);
+    return category;
+  };
+
+  for (const product of products) {
     const guessed = guessCategory(product.name);
-    let category = categories.find((c) => c.name === guessed.category);
-    if (!category) {
-      category = { categoryId: generateId(), name: guessed.category, memo: '' };
-      categoriesRepo.upsert(category);
-      categories.push(category);
-    }
-    if (product.categoryId !== category.categoryId || product.comparisonUnit !== guessed.comparisonUnit) {
-      productsRepo.upsert({
+    if (guessed.category === 'その他') continue;
+    const currentName = categories.find((c) => c.categoryId === product.categoryId)?.name;
+    const aliases = CATEGORY_ALIASES[guessed.category] ?? [guessed.category];
+    if (currentName && aliases.includes(currentName)) continue;
+    const category = resolveCategory(guessed.category);
+    if (
+      product.categoryId !== category.categoryId ||
+      product.comparisonUnit !== guessed.comparisonUnit ||
+      product.volumeUnit !== guessed.volumeUnit
+    ) {
+      updatedProducts.push({
         ...product,
         categoryId: category.categoryId,
         comparisonUnit: guessed.comparisonUnit,
         volumeUnit: guessed.volumeUnit,
       });
-      fixed += 1;
     }
   }
-  return fixed;
+  return { newCategories, updatedProducts };
+}
+
+/**
+ * 全商品（手登録・リンク取り込みの両方）のカテゴリーと比較単位を直す（冪等）。
+ * 推定と明らかに違う場合だけ直し、推定が「その他」の商品には触らない。
+ * AppDataProvider の初期化前に呼ぶこと。
+ */
+export function repairProductCategories(): number {
+  const plan = planCategoryRepairs(productsRepo.list(), categoriesRepo.list());
+  plan.newCategories.forEach((c) => categoriesRepo.upsert(c));
+  plan.updatedProducts.forEach((p) => productsRepo.upsert(p));
+  return plan.updatedProducts.length;
 }
 
 /**

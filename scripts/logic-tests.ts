@@ -755,7 +755,7 @@ check(
 
 // --- Link import (?import=) ---
 {
-  const { decodeImportParam, planImport, extractImportParam, guessCategory } = await import('../src/lib/importFromUrl');
+  const { decodeImportParam, planImport, extractImportParam, guessCategory, planCategoryRepairs } = await import('../src/lib/importFromUrl');
   const payload = {
     listName: '買い物リスト',
     items: [
@@ -820,6 +820,37 @@ check(
   const catName = (id: string) => [...eggFirst.categories, ...plan3.newCategories].find((c) => c.categoryId === id)?.name;
   check('import does not dump everything into first category', plan3.newProducts.map((p) => catName(p.categoryId)).join(',') === '飲料,卵,洗剤・日用品,薬', plan3.newProducts);
   check('import sets comparison units per product', plan3.newProducts.map((p) => p.comparisonUnit).join(',') === 'per100ml,per1piece,per1piece,per1piece', plan3.newProducts);
+
+  // 手登録商品も含めたカテゴリー自動修正（卵に入っていたカフェラテ／シスコーン）
+  check('guess cafe latte as drink', guessCategory('Mt. RAINIER カフェラテ').category === '飲料' && guessCategory('Mt. RAINIER カフェラテ').comparisonUnit === 'per100ml');
+  check('guess cisco as dessert', guessCategory('シスコーン　マイルドチョコ').category === 'デザート・お菓子' && guessCategory('シスコーン　マイルドチョコ').comparisonUnit === 'per100g');
+  const mkProduct = (productId: string, name: string, categoryId: string, comparisonUnit: Product['comparisonUnit'] = 'per100ml', volumeUnit = 'ml'): Product => ({
+    productId, categoryId, name, manufacturer: '', brand: '', volume: null, volumeUnit,
+    quantity: null, spec: '', comparisonUnit, janCode: '', taxCategoryId: 'tc-reduced', memo: '', autoFilledFrom: null,
+  });
+  const repairCats = [
+    { categoryId: 'cat-egg', name: '卵', memo: '' },
+    { categoryId: 'cat-drink-alias', name: '飲み物', memo: '' },
+  ];
+  const repairProducts = [
+    mkProduct('p-latte', 'Mt. RAINIER カフェラテ', 'cat-egg'),
+    mkProduct('p-cisco', 'シスコーン　マイルドチョコ', 'cat-egg'),
+    mkProduct('p-egg', '玉子LL玉', 'cat-egg', 'per1piece', '個'),
+    mkProduct('p-unknown', 'なぞの商品', 'cat-egg'),
+    mkProduct('p-manual', 'アクエリアス2L', 'cat-drink-alias', 'per1piece', '本'),
+  ];
+  const repairPlan = planCategoryRepairs(repairProducts, repairCats);
+  const repairedById = new Map(repairPlan.updatedProducts.map((p) => [p.productId, p]));
+  const repairCatName = (id: string) => [...repairCats, ...repairPlan.newCategories].find((c) => c.categoryId === id)?.name;
+  check('repair fixes hand-registered latte out of egg (reusing alias category)',
+    repairCatName(repairedById.get('p-latte')?.categoryId ?? '') === '飲み物' && repairedById.get('p-latte')?.comparisonUnit === 'per100ml', repairPlan);
+  check('repair fixes hand-registered cisco out of egg with unit',
+    repairCatName(repairedById.get('p-cisco')?.categoryId ?? '') === 'デザート・お菓子' && repairedById.get('p-cisco')?.comparisonUnit === 'per100g' && repairedById.get('p-cisco')?.volumeUnit === 'g', repairPlan);
+  check('repair leaves eggs, unknown-guess, and manual alias category untouched',
+    !repairedById.has('p-egg') && !repairedById.has('p-unknown') && !repairedById.has('p-manual') && repairPlan.updatedProducts.length === 2, repairPlan);
+  const afterRepair = repairProducts.map((p) => repairedById.get(p.productId) ?? p);
+  const repairPlan2 = planCategoryRepairs(afterRepair, [...repairCats, ...repairPlan.newCategories]);
+  check('repair is idempotent', repairPlan2.updatedProducts.length === 0 && repairPlan2.newCategories.length === 0, repairPlan2);
 }
 
 console.log(`\n${failures === 0 ? 'ALL TESTS PASSED' : `${failures} TEST(S) FAILED`}`);
