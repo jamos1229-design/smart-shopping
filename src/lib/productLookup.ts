@@ -2,27 +2,29 @@
 //
 // 検索先（この順で試し、見つかった時点で確定）:
 // 1. Open Food Facts（食品）・2. Open Products Facts（日用品・洗剤など食品以外）
-//    どちらもAPIキー不要・CORS許可済みの無料オープンデータベース。確実に繋がるためまず試す。
-// 3. Yahoo!ショッピング 商品検索API（日本の商品に強いが、サーバー間通信向けのAPIで
-//    ブラウザから直接呼ぶとCORSでブロックされる可能性が高い。本アプリはサーバーを
-//    持たない静的サイトのためほぼ確実に失敗するが、将来CORSが許可された場合や
-//    別環境での動作に備えて最後に一応試す。失敗しても他の2つより待たせないよう
-//    タイムアウトは短めにしてある）。
+//    ・3. Open Beauty Facts（化粧品・衛生用品）
+//    いずれもAPIキー不要・CORS許可済みの無料オープンデータベース。確実に繋がるためまず試す。
+// 4. Yahoo!ショッピング 商品検索API（日本の商品に強いが、サーバー間通信向けのAPIで
+//    ブラウザから直接呼ぶとCORSでブロックされる。そのため直接は呼ばず、
+//    Supabase Edge Function「jan-lookup」（supabase/functions/jan-lookup/）に
+//    サーバー側で呼んでもらい、整形済みの結果だけを受け取る。
+//    Edge Function が未デプロイの間は404等で失敗するが、その場合も
+//    LookupAttempt に記録して従来通り手入力に進む（全体は落とさない）。
 //
 // 各検索先の結果（見つかった／見つからない／通信エラー／HTTPエラー）は
 // LookupAttempt として記録し、呼び出し側で「どこまで試して、なぜ失敗したか」を
 // 画面に出せるようにしている。情報が取れなかった項目は推測で埋めない。
 // 価格は取得しない（ネット通販の価格は近所の店頭価格とは別物のため）。
 
-// 商品検索APIのClient ID（ID連携なし）。公開されても商品検索にしか使えない。
-const YAHOO_APP_ID = 'dmVyPTIwMjUwNyZpZD1wNTJ4c2ZNNnFNJmhhc2g9TXpCbU16TTNZakExTm1RME1tRXhNZw';
+import { SUPABASE_ANON_KEY, SUPABASE_URL } from './sharedPrices';
 
-export type LookupSource = 'yahoo' | 'openfoodfacts' | 'openproductsfacts';
+export type LookupSource = 'yahoo' | 'openfoodfacts' | 'openproductsfacts' | 'openbeautyfacts';
 
 export const LOOKUP_SOURCE_LABELS: Record<LookupSource, string> = {
   yahoo: 'Yahoo!ショッピング',
   openfoodfacts: 'Open Food Facts',
   openproductsfacts: 'Open Products Facts',
+  openbeautyfacts: 'Open Beauty Facts',
 };
 
 export interface ProductLookupResult {
@@ -112,59 +114,59 @@ export function cleanShoppingItemName(raw: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-interface YahooHit {
-  name?: string;
-  brand?: { name?: string };
-}
-
 type SourceOutcome =
   | { kind: 'found'; result: ProductLookupResult }
   | { kind: 'not_found' }
   | { kind: 'http_error'; status: number };
 
+/**
+ * Yahoo!ショッピング検索は Supabase Edge Function「jan-lookup」経由で行う。
+ * YahooのAPIはブラウザから直接呼ぶとCORSで弾かれるため、サーバー側の関数に
+ * 代理で呼んでもらい、整形済みの { name, brand, volume, volumeUnit } を受け取る。
+ * 関数が未デプロイの場合は404が返るので not_found として記録し、手入力に進む。
+ */
 async function lookupYahoo(jan: string, signal: AbortSignal): Promise<SourceOutcome> {
-  const url =
-    'https://shopping.yahooapis.jp/ShoppingWebService/V3/itemSearch' +
-    `?appid=${encodeURIComponent(YAHOO_APP_ID)}&jan_code=${encodeURIComponent(jan)}&results=10`;
-  const res = await fetch(url, { signal });
+  const url = `${SUPABASE_URL}/functions/v1/jan-lookup`;
+  const res = await fetch(url, {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+    },
+    body: JSON.stringify({ jan }),
+  });
+  if (res.status === 404) return { kind: 'not_found' };
   if (!res.ok) return { kind: 'http_error', status: res.status };
-  const data = (await res.json()) as { hits?: YahooHit[] };
-  const hits = (data.hits ?? []).filter((h) => h.name);
-  if (hits.length === 0) return { kind: 'not_found' };
-
-  // 店ごとに名前がばらつくので、整形後いちばん短い名前を採用（販促文言が少ない）
-  const names = hits.map((h) => cleanShoppingItemName(h.name ?? '')).filter((n) => n.length >= 2);
-  if (names.length === 0) return { kind: 'not_found' };
-  const name = names.reduce((a, b) => (b.length < a.length ? b : a));
-
-  // ブランドは最も多く出てくるものを採用
-  const brandCounts = new Map<string, number>();
-  for (const h of hits) {
-    const b = h.brand?.name?.trim();
-    if (b) brandCounts.set(b, (brandCounts.get(b) ?? 0) + 1);
-  }
-  const brand = [...brandCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
-
-  const parsed = parseQuantity(name) ?? names.map((n) => parseQuantity(n)).find((q) => q) ?? null;
+  const data = (await res.json()) as {
+    name?: string;
+    brand?: string;
+    volume?: number | null;
+    volumeUnit?: string;
+  };
+  const name = (data.name ?? '').trim();
+  if (!name) return { kind: 'not_found' };
   return {
     kind: 'found',
     result: {
       name,
-      brand,
-      volume: parsed?.volume ?? null,
-      volumeUnit: parsed?.unit ?? '',
+      brand: (data.brand ?? '').trim(),
+      volume: typeof data.volume === 'number' && Number.isFinite(data.volume) ? data.volume : null,
+      volumeUnit: data.volumeUnit ?? '',
       source: 'yahoo',
     },
   };
 }
 
 /**
- * Open Food Facts と、そのきょうだいプロジェクトである Open Products Facts（食品以外の日用品）は
- * 同じ Product Opener というソフトウェアで動いており、APIの形が共通。ホスト名だけ差し替えて使い回す。
+ * Open Food Facts と、そのきょうだいプロジェクトである Open Products Facts（食品以外の日用品）、
+ * Open Beauty Facts（化粧品・衛生用品）は同じ Product Opener というソフトウェアで動いており、
+ * APIの形が共通。ホスト名だけ差し替えて使い回す。
  */
 async function lookupOpenFactsFamily(
   host: string,
-  source: 'openfoodfacts' | 'openproductsfacts',
+  source: 'openfoodfacts' | 'openproductsfacts' | 'openbeautyfacts',
   jan: string,
   signal: AbortSignal,
 ): Promise<SourceOutcome> {
@@ -198,6 +200,10 @@ function lookupOpenFoodFacts(jan: string, signal: AbortSignal): Promise<SourceOu
 
 function lookupOpenProductsFacts(jan: string, signal: AbortSignal): Promise<SourceOutcome> {
   return lookupOpenFactsFamily('world.openproductsfacts.org', 'openproductsfacts', jan, signal);
+}
+
+function lookupOpenBeautyFacts(jan: string, signal: AbortSignal): Promise<SourceOutcome> {
+  return lookupOpenFactsFamily('world.openbeautyfacts.org', 'openbeautyfacts', jan, signal);
 }
 
 async function runSource(
@@ -234,15 +240,16 @@ export interface JanLookupReport {
 }
 
 /**
- * 確実に繋がる（CORS許可済みの）検索先から先に試し、
- * サーバー間通信向けで繋がらない可能性が高いYahooは最後に短いタイムアウトで一応試す。
+ * 確実に繋がる（CORS許可済みの）Open * Facts 系から先に試し、
+ * Yahoo（Supabase Edge Function経由）は最後に試す。
  * 見つかった時点でそれ以降の検索先は呼ばない。
  */
 export async function lookupProductByJan(jan: string): Promise<JanLookupReport> {
   const plan: { source: LookupSource; fn: (signal: AbortSignal) => Promise<SourceOutcome>; timeoutMs: number }[] = [
     { source: 'openfoodfacts', fn: (s) => lookupOpenFoodFacts(jan, s), timeoutMs: 6000 },
     { source: 'openproductsfacts', fn: (s) => lookupOpenProductsFacts(jan, s), timeoutMs: 6000 },
-    { source: 'yahoo', fn: (s) => lookupYahoo(jan, s), timeoutMs: 3000 },
+    { source: 'openbeautyfacts', fn: (s) => lookupOpenBeautyFacts(jan, s), timeoutMs: 6000 },
+    { source: 'yahoo', fn: (s) => lookupYahoo(jan, s), timeoutMs: 8000 },
   ];
 
   const attempts: LookupAttempt[] = [];
