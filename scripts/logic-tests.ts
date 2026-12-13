@@ -755,7 +755,7 @@ check(
 
 // --- Link import (?import=) ---
 {
-  const { decodeImportParam, planImport, extractImportParam } = await import('../src/lib/importFromUrl');
+  const { decodeImportParam, planImport, extractImportParam, guessCategory } = await import('../src/lib/importFromUrl');
   const payload = {
     listName: '買い物リスト',
     items: [
@@ -795,6 +795,31 @@ check(
   check('extracted param decodes', decodeImportParam(extractImportParam(`https://example.com/?import=${encoded}`) ?? '')?.items.length === 2);
 
   check('re-import adds no duplicate store/product/list items', plan2.newStores.length === 0 && plan2.newProducts.length === 0 && plan2.newList === null && plan2.newListItems.length === 0, plan2.result);
+
+  // category guessing (regression: everything used to become the first category, e.g. 卵)
+  check('guess drink category and unit', guessCategory('アクエリアス2L').category === '飲料' && guessCategory('アクエリアス2L').comparisonUnit === 'per100ml');
+  check('guess oil category', guessCategory('日清キャノーラ&オリーブ').category === '調味料・油');
+  check('guess dessert category', guessCategory('なめらかプリン').category === 'デザート・お菓子' && guessCategory('りんごゼリー').category === 'デザート・お菓子');
+  check('guess deli category', guessCategory('チキンマヨネーズカツ').category === '惣菜' && guessCategory('鯛入り蒲鉾 赤').category === '惣菜');
+  check('guess vegetable category', guessCategory('ナメコ').category === '野菜' && guessCategory('ハナショウブ').category === '野菜');
+  check('guess egg category only for eggs', guessCategory('玉子LL玉').category === '卵');
+  check('guess detergent category and unit', guessCategory('ジョイジェルタブ32P').category === '洗剤・日用品' && guessCategory('ジョイジェルタブ32P').comparisonUnit === 'per1piece');
+  check('guess medicine category', guessCategory('イブ').category === '薬');
+  check('guess unknown falls back to other', guessCategory('なぞの商品').category === 'その他');
+
+  const receipt = {
+    items: [
+      { name: 'アクエリアス2L', price: 188, store: 'トライアル那珂川店', taxRate: 8 },
+      { name: '玉子LL玉', price: 348, store: 'トライアル那珂川店', taxRate: 8 },
+      { name: 'ジョイジェルタブ32P', price: 758, store: 'トライアル那珂川店', taxRate: 10 },
+      { name: '指定カテゴリ商品', price: 100, store: 'トライアル那珂川店', taxRate: 10, category: '薬' },
+    ],
+  };
+  const eggFirst = { stores: [], categories: [{ categoryId: 'cat-egg', name: '卵', memo: '' }], products: [], shoppingLists: [], shoppingListItems: [] };
+  const plan3 = planImport(receipt, eggFirst, '2026-12-14');
+  const catName = (id: string) => [...eggFirst.categories, ...plan3.newCategories].find((c) => c.categoryId === id)?.name;
+  check('import does not dump everything into first category', plan3.newProducts.map((p) => catName(p.categoryId)).join(',') === '飲料,卵,洗剤・日用品,薬', plan3.newProducts);
+  check('import sets comparison units per product', plan3.newProducts.map((p) => p.comparisonUnit).join(',') === 'per100ml,per1piece,per1piece,per1piece', plan3.newProducts);
 }
 
 console.log(`\n${failures === 0 ? 'ALL TESTS PASSED' : `${failures} TEST(S) FAILED`}`);

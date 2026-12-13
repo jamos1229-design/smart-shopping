@@ -26,9 +26,11 @@ import {
   userSettingsRepo,
 } from '../repositories/repos';
 import { ensureSeedData } from '../repositories/seed';
-import { importFromText, importFromUrl, type ImportResult } from '../lib/importFromUrl';
+import { importFromText, importFromUrl, repairImportedProducts, type ImportResult } from '../lib/importFromUrl';
 
 ensureSeedData();
+// 取り込み済み商品のカテゴリーと比較単位を直す（冪等）
+repairImportedProducts();
 // リンク取り込み（?import=）は state 初期化前に済ませ、初期値が取り込み後データを拾う
 export const initialImportResult: ImportResult | null = importFromUrl();
 

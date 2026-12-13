@@ -1,4 +1,4 @@
-import type { Category, PriceRecord, Product, ShoppingList, ShoppingListItem, Store } from '../types';
+import type { Category, ComparisonUnit, PriceRecord, Product, ShoppingList, ShoppingListItem, Store } from '../types';
 import {
   categoriesRepo,
   priceRecordsRepo,
@@ -24,6 +24,34 @@ export interface ImportItem {
   store?: string | null;
   /** 8 または 10 */
   taxRate?: number | null;
+  /** カテゴリー名。指定があれば商品名からの推定より優先する */
+  category?: string | null;
+}
+
+/** 商品名からカテゴリーと比較単位を推定する（純粋関数・テスト対象） */
+export function guessCategory(name: string): { category: string; comparisonUnit: ComparisonUnit; volumeUnit: string } {
+  const n = name;
+  const rules: [RegExp, string, ComparisonUnit, string][] = [
+    [/ジョイ|洗剤|柔軟剤|シャンプー|リンス|石鹸|石けん|歯磨|ティッシュ|トイレット|キッチンペーパー|ゴミ袋|ラップ|アルミホイル/, '洗剤・日用品', 'per1piece', '個'],
+    [/イブ|バファリン|ロキソニン|風邪薬|胃薬|目薬|湿布|絆創膏|マスク/, '薬', 'per1piece', '個'],
+    [/玉子|卵|たまご/, '卵', 'per1piece', '個'],
+    [/キャノーラ|オリーブオイル|サラダ油|ごま油|調理油|食用油/, '調味料・油', 'per100ml', 'ml'],
+    [/だし|出汁|醤油|味噌|みそ|砂糖|塩|酢|みりん|料理酒|ケチャップ|マヨネーズ(?!カツ)|ソース|ドレッシング|コンソメ|鶏ガラ|片栗粉|小麦粉|パン粉/, '調味料・油', 'per100g', 'g'],
+    [/アクエリアス|カルピス|ポカリスエット|お茶|緑茶|麦茶|コーヒー|紅茶|ジュース|コーラ|サイダー|牛乳|豆乳|飲料|水$|ミネラルウォーター/, '飲料', 'per100ml', 'ml'],
+    [/プリン|ゼリー|ヨーグルト|アイス|ケーキ|チョコ|クッキー|ビスケット|キャンディ|グミ|お菓子|スナック|ポテトチップス|ポテチ/, 'デザート・お菓子', 'per100g', 'g'],
+    [/チキン|唐揚げ|からあげ|カツ|コロッケ|ミートボール|ハンバーグ|蒲鉾|かまぼこ|ちくわ|ウインナー|ウィンナー|ソーセージ|ハム|ベーコン|餃子|シュウマイ|焼売|惣菜|弁当|おにぎり|サンドイッチ/, '惣菜', 'per100g', 'g'],
+    [/餅|もち|米|ご飯|ごはん|パン|麺|うどん|そば|ラーメン|パスタ|スパゲッティ/, '餅・米・麺', 'per100g', 'g'],
+    [/ナメコ|なめこ|しめじ|えのき|しいたけ|椎茸|まいたけ|エリンギ|ハナショウブ|野菜|キャベツ|白菜|レタス|トマト|きゅうり|なす|茄子|ピーマン|玉ねぎ|たまねぎ|じゃがいも|にんじん|大根|ほうれん草|小松菜|ブロッコリー|もやし|ねぎ|長ねぎ|にんにく|しょうが|生姜/, '野菜', 'per100g', 'g'],
+    [/りんご|みかん|バナナ|いちご|ぶどう|もも|梨|柿|メロン|すいか|キウイ|レモン|果物|フルーツ/, '果物', 'per100g', 'g'],
+    [/牛肉|豚肉|鶏肉|ひき肉|挽肉|肉/, '肉', 'per100g', 'g'],
+    [/魚|鮭|さけ|まぐろ|マグロ|刺身|えび|エビ|いか|イカ|たこ|タコ|貝|しらす/, '魚・海鮮', 'per100g', 'g'],
+    [/チーズ|バター|マーガリン|生クリーム|乳製品/, '乳製品', 'per100g', 'g'],
+    [/豆腐|納豆|油揚げ|厚揚げ/, '豆腐・大豆製品', 'per100g', 'g'],
+  ];
+  for (const [re, category, comparisonUnit, volumeUnit] of rules) {
+    if (re.test(n)) return { category, comparisonUnit, volumeUnit };
+  }
+  return { category: 'その他', comparisonUnit: 'per1piece', volumeUnit: '個' };
 }
 
 export interface ImportPayload {
@@ -125,9 +153,10 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
     return store;
   };
 
-  const resolveCategoryId = (): string => {
-    if (categories.length > 0) return categories[0].categoryId;
-    const category: Category = { categoryId: generateId(), name: 'その他', memo: '' };
+  const resolveCategoryId = (categoryName: string): string => {
+    const found = categories.find((c) => c.name === categoryName);
+    if (found) return found.categoryId;
+    const category: Category = { categoryId: generateId(), name: categoryName, memo: '' };
     categories.push(category);
     newCategories.push(category);
     return category.categoryId;
@@ -136,17 +165,18 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
   const resolveProduct = (item: ImportItem): Product => {
     const found = products.find((p) => p.name === item.name);
     if (found) return found;
+    const guessed = guessCategory(item.name);
     const product: Product = {
       productId: generateId(),
-      categoryId: resolveCategoryId(),
+      categoryId: resolveCategoryId(item.category?.trim() || guessed.category),
       name: item.name,
       manufacturer: '',
       brand: '',
       volume: null,
-      volumeUnit: 'ml',
+      volumeUnit: guessed.volumeUnit,
       quantity: null,
       spec: '',
-      comparisonUnit: 'per100ml',
+      comparisonUnit: guessed.comparisonUnit,
       janCode: '',
       taxCategoryId: item.taxRate === 8 ? 'tc-reduced' : 'tc-standard',
       memo: '',
@@ -274,6 +304,40 @@ function importPayload(payload: ImportPayload): ImportResult {
     todayISODate(),
   );
   return applyImportPlan(plan);
+}
+
+/**
+ * 既に取り込んでしまった商品のカテゴリーと比較単位を直す（冪等）。
+ * 価格記録の memo「リンク取り込み」で特定できる商品だけを対象にし、
+ * 手登録の商品には触らない。AppDataProvider の初期化前に呼ぶこと。
+ */
+export function repairImportedProducts(): number {
+  const importedIds = new Set(
+    priceRecordsRepo.list().filter((r) => r.memo === 'リンク取り込み').map((r) => r.productId),
+  );
+  if (importedIds.size === 0) return 0;
+  const categories = categoriesRepo.list();
+  let fixed = 0;
+  for (const product of productsRepo.list()) {
+    if (!importedIds.has(product.productId)) continue;
+    const guessed = guessCategory(product.name);
+    let category = categories.find((c) => c.name === guessed.category);
+    if (!category) {
+      category = { categoryId: generateId(), name: guessed.category, memo: '' };
+      categoriesRepo.upsert(category);
+      categories.push(category);
+    }
+    if (product.categoryId !== category.categoryId || product.comparisonUnit !== guessed.comparisonUnit) {
+      productsRepo.upsert({
+        ...product,
+        categoryId: category.categoryId,
+        comparisonUnit: guessed.comparisonUnit,
+        volumeUnit: guessed.volumeUnit,
+      });
+      fixed += 1;
+    }
+  }
+  return fixed;
 }
 
 /**
