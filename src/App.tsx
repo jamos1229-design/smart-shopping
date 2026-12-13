@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppDataProvider } from './state/AppDataContext';
+import { AppDataProvider, initialImportResult } from './state/AppDataContext';
 import { TodayPage } from './pages/TodayPage';
 import { ShoppingListPage } from './pages/ShoppingListPage';
 import { ProductsPage } from './pages/ProductsPage';
@@ -17,7 +17,8 @@ const TABS: { key: Tab; label: string; icon: string; title: string }[] = [
 ];
 
 function AppShell() {
-  const [tab, setTab] = useState<Tab>('today');
+  const [tab, setTab] = useState<Tab>(initialImportResult ? 'list' : 'today');
+  const [showImportBanner, setShowImportBanner] = useState(initialImportResult !== null);
   const current = TABS.find((t) => t.key === tab)!;
   const headerRef = useRef<HTMLElement | null>(null);
 
@@ -38,6 +39,30 @@ function AppShell() {
         <h1>{current.title}</h1>
       </header>
       <main className="app-main">
+        {showImportBanner && initialImportResult && (
+          <div
+            role="status"
+            style={{
+              margin: '12px 16px 0',
+              padding: '12px 16px',
+              borderRadius: 12,
+              background: '#e6f4ea',
+              color: '#14532d',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+            }}
+          >
+            <span>
+              {initialImportResult.addedItems}件取り込みました
+              {initialImportResult.newPriceRecords > 0 && `（価格${initialImportResult.newPriceRecords}件も記録）`}
+            </span>
+            <button type="button" onClick={() => setShowImportBanner(false)} aria-label="閉じる">
+              ✕
+            </button>
+          </div>
+        )}
         {tab === 'today' && <TodayPage />}
         {tab === 'list' && <ShoppingListPage />}
         {tab === 'products' && <ProductsPage />}

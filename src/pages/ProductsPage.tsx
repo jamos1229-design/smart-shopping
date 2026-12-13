@@ -558,6 +558,13 @@ export function ProductsPage() {
                   </a>
                 </div>
               )}
+              {notice.source === 'openbeautyfacts' && (
+                <div style={{ marginTop: 4 }}>
+                  <a href="https://world.openbeautyfacts.org" target="_blank" rel="noreferrer">
+                    Data by Open Beauty Facts (ODbL)
+                  </a>
+                </div>
+              )}
               {notice.attempts && notice.attempts.length > 1 && (
                 <details style={{ marginTop: 6 }}>
                   <summary>検索の詳細（{notice.attempts.length}件試行）</summary>
@@ -590,6 +597,8 @@ export function ProductsPage() {
           <div className="field">
             <label>カテゴリー（入力して検索できます）</label>
             <SearchableSelect
+              // 商品ごとに再マウントして、前回開いたときのカテゴリー検索文字が残らないようにする
+              key={editingProduct.productId}
               value={editingProduct.categoryId}
               onChange={(categoryId) => setEditingProduct({ ...editingProduct, categoryId })}
               placeholder="カテゴリー名で検索"

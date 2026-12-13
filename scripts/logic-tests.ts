@@ -351,7 +351,10 @@ check(
 // Facts (same engine, covers household goods) has it.
 // Bug 2: JAN 4582469501015 (ランドリン クラシックフローラル 柔軟剤 本体600ml) — reported as
 // still not found even with Open Products Facts added, i.e. a product that genuinely isn't
-// in any of the three free sources. Must fail honestly (null + a reason per source), never guess.
+// in any of the free sources. Must fail honestly (null + a reason per source), never guess.
+// Bug 3: JAN 4901301418241系 (花王 ビオレu 泡ハンドソープ つめかえ用1200ml) — none of
+// OFF/OPF/Yahoo-direct had it. Chain is now OFF -> OPF -> Open Beauty Facts (cosmetics and
+// hygiene) -> Yahoo via the Supabase Edge Function "jan-lookup" (server-side, so no CORS).
 {
   const originalFetch = globalThis.fetch;
   type FetchCall = { url: string };
@@ -361,14 +364,16 @@ check(
     yahoo?: 'network-error' | { status: number; body: unknown };
     openfoodfacts?: 'network-error' | { status: number; body: unknown };
     openproductsfacts?: 'network-error' | { status: number; body: unknown };
+    openbeautyfacts?: 'network-error' | { status: number; body: unknown };
   }) {
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
       calls.push({ url });
-      // Defaults reflect the realistic baseline for each source: Yahoo's API is
-      // server-side only, so an unconfigured Yahoo call defaults to a network/CORS
-      // failure (matching real-world behavior); OFF/OPF are reachable, so an
-      // unconfigured call there defaults to a normal "not found" (status: 0) reply.
+      // Defaults reflect the realistic baseline for each source: OFF/OPF/OBF are
+      // reachable, so an unconfigured call there defaults to a normal "not found"
+      // (status: 0) reply. Yahoo is called through the Supabase Edge Function
+      // "jan-lookup"; while that function is not deployed yet, Supabase answers
+      // 404, which the app records as not_found — so that is the default here too.
       const respondFor = (
         key: keyof typeof responses,
         host: string,
@@ -382,7 +387,8 @@ check(
       return (
         respondFor('openfoodfacts', 'world.openfoodfacts.org', { status: 200, body: { status: 0 } }) ??
         respondFor('openproductsfacts', 'world.openproductsfacts.org', { status: 200, body: { status: 0 } }) ??
-        respondFor('yahoo', 'shopping.yahooapis.jp', 'network-error') ??
+        respondFor('openbeautyfacts', 'world.openbeautyfacts.org', { status: 200, body: { status: 0 } }) ??
+        respondFor('yahoo', 'functions/v1/jan-lookup', { status: 404, body: { error: 'not_found' } }) ??
         (() => {
           throw new Error(`unexpected fetch to ${url}`);
         })()
@@ -392,9 +398,10 @@ check(
 
   const { lookupProductByJan } = await import('../src/lib/productLookup');
 
-  // 1. OFF has nothing (food-only db), OPF has the real product, Yahoo never gets called
-  //    because OPF already found it (sources tried in OFF -> OPF -> Yahoo order now, since
-  //    OFF/OPF are confirmed CORS-friendly and Yahoo is a speculative last resort).
+  // 1. OFF has nothing (food-only db), OPF has the real product, later sources never
+  //    get called because OPF already found it (chain: OFF -> OPF -> OBF -> Yahoo,
+  //    since the Open * Facts family is confirmed CORS-friendly and Yahoo goes
+  //    through the Edge Function as the last resort).
   calls.length = 0;
   mockFetch({
     openproductsfacts: {
@@ -434,33 +441,44 @@ check(
     attempts,
   );
 
-  // 2. Bug 2 scenario: genuinely not in any of the three sources. Must report null
+  // 2. Bug 2 scenario: genuinely not in any of the four sources. Must report null
   //    (never guess a name/volume) and record *why* each source missed.
   calls.length = 0;
   mockFetch({});
   const notFound = await lookupProductByJan('4582469501015');
   check('returns null (not a guess) when no source has the product', notFound.result === null, notFound.result);
-  check('tried all three sources before giving up', notFound.attempts.length === 3, notFound.attempts);
+  check('tried all four sources before giving up', notFound.attempts.length === 4, notFound.attempts);
   check(
-    'records OFF and OPF as not_found, Yahoo as network_error (CORS)',
+    'records OFF, OPF and OBF as not_found, Yahoo (Edge Function 404) as not_found',
     notFound.attempts[0].outcome === 'not_found' &&
       notFound.attempts[1].outcome === 'not_found' &&
-      notFound.attempts[2].source === 'yahoo' &&
-      notFound.attempts[2].outcome === 'network_error',
+      notFound.attempts[2].source === 'openbeautyfacts' &&
+      notFound.attempts[2].outcome === 'not_found' &&
+      notFound.attempts[3].source === 'yahoo' &&
+      notFound.attempts[3].outcome === 'not_found',
     notFound.attempts,
   );
 
-  // 3. Both OFF and OPF miss, but Yahoo (last resort) actually succeeds -> still used.
+  // 3. OFF/OPF/OBF all miss, but Yahoo via the Edge Function succeeds -> still used.
+  //    The function returns the already-shaped { name, brand, volume, volumeUnit }.
   calls.length = 0;
   mockFetch({
     yahoo: {
       status: 200,
-      body: { hits: [{ name: '花王 ワイドハイター EXパワー 詰め替え 450ml', brand: { name: '花王' } }] },
+      body: { name: '花王 ワイドハイター EXパワー 詰め替え 450ml', brand: '花王', volume: 450, volumeUnit: 'ml' },
     },
   });
   const viaYahoo = await lookupProductByJan('4901301419965');
-  check('uses Yahoo result when OFF/OPF miss but Yahoo succeeds', viaYahoo.result?.source === 'yahoo', viaYahoo.result);
-  check('tried OFF, OPF, then Yahoo (3 calls)', calls.length === 3, calls);
+  check(
+    'uses Yahoo (Edge Function) result when OFF/OPF/OBF miss but it succeeds',
+    viaYahoo.result?.source === 'yahoo' &&
+      viaYahoo.result.name === '花王 ワイドハイター EXパワー 詰め替え 450ml' &&
+      viaYahoo.result.brand === '花王' &&
+      viaYahoo.result.volume === 450 &&
+      viaYahoo.result.volumeUnit === 'ml',
+    viaYahoo.result,
+  );
+  check('tried OFF, OPF, OBF, then Yahoo (4 calls)', calls.length === 4, calls);
 
   // 4. An HTTP error (e.g. 500/429) is distinguished from "not found" in the attempt log.
   calls.length = 0;
@@ -470,6 +488,47 @@ check(
     'HTTP error status is recorded distinctly from not_found/network_error',
     httpErrCase.attempts[0].outcome === 'http_error' && httpErrCase.attempts[0].httpStatus === 503,
     httpErrCase.attempts,
+  );
+
+  // 5. Bug 3 scenario: a hygiene product found on Open Beauty Facts after OFF/OPF
+  //    miss; Yahoo is never reached.
+  calls.length = 0;
+  mockFetch({
+    openbeautyfacts: {
+      status: 200,
+      body: {
+        status: 1,
+        product: {
+          product_name_ja: '花王 ビオレu 泡ハンドソープ つめかえ用',
+          brands: '花王',
+          quantity: '1200 ml',
+        },
+      },
+    },
+  });
+  const viaObf = await lookupProductByJan('4901301418241');
+  check(
+    'finds hygiene product on Open Beauty Facts',
+    viaObf.result?.source === 'openbeautyfacts' &&
+      viaObf.result.name === '花王 ビオレu 泡ハンドソープ つめかえ用' &&
+      viaObf.result.volume === 1200 &&
+      viaObf.result.volumeUnit === 'ml',
+    viaObf.result,
+  );
+  check('stops at Open Beauty Facts: Yahoo never called', calls.length === 3, calls);
+
+  // 6. Edge Function server error (500) is recorded as http_error, not not_found,
+  //    and the whole lookup still resolves to null instead of throwing.
+  calls.length = 0;
+  mockFetch({ yahoo: { status: 500, body: { error: 'upstream_error' } } });
+  const efErrCase = await lookupProductByJan('4901301418241');
+  check(
+    'Edge Function 500 recorded as http_error for the Yahoo attempt',
+    efErrCase.result === null &&
+      efErrCase.attempts[3].source === 'yahoo' &&
+      efErrCase.attempts[3].outcome === 'http_error' &&
+      efErrCase.attempts[3].httpStatus === 500,
+    efErrCase.attempts,
   );
 
   globalThis.fetch = originalFetch;
@@ -692,6 +751,40 @@ check(
   ];
   const filtered = sharedPricesForProduct(sharedList, milk);
   check('shared prices filter by product name when JAN is empty', filtered.length === 1 && filtered[0].id === 's1', filtered);
+}
+
+// --- Link import (?import=) ---
+{
+  const { decodeImportParam, planImport } = await import('../src/lib/importFromUrl');
+  const payload = {
+    listName: '買い物リスト',
+    items: [
+      { name: 'だしパック', price: null, store: 'あんず', taxRate: 8 },
+      { name: 'イブ', price: 758, store: 'あんず', taxRate: 10 },
+    ],
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const decoded = decodeImportParam(encoded);
+  check('import param decodes base64url JSON', decoded?.items.length === 2 && decoded.items[0].name === 'だしパック', decoded);
+  check('import param rejects garbage', decodeImportParam('!!!not-base64!!!') === null);
+
+  const empty = { stores: [], categories: [], products: [], shoppingLists: [], shoppingListItems: [] };
+  const plan = planImport(payload, empty, '2026-12-14');
+  check('import creates one store reused by both items', plan.newStores.length === 1 && plan.newStores[0].displayName === 'あんず', plan.newStores);
+  check('import creates two products with tax categories', plan.newProducts.length === 2 && plan.newProducts[0].taxCategoryId === 'tc-reduced' && plan.newProducts[1].taxCategoryId === 'tc-standard', plan.newProducts);
+  check('import records price only when price present, tax rounded', plan.newPriceRecords.length === 1 && plan.newPriceRecords[0].taxIncludedPrice === 834 && plan.newPriceRecords[0].taxAmount === 76, plan.newPriceRecords);
+  check('import creates today list with two items', plan.newList?.date === '2026-12-14' && plan.newListItems.length === 2, plan.newList);
+
+  // second import of same payload: reuse everything, no duplicate list items
+  const existing = {
+    stores: plan.newStores,
+    categories: plan.newCategories,
+    products: plan.newProducts,
+    shoppingLists: plan.newList ? [plan.newList] : [],
+    shoppingListItems: plan.newListItems,
+  };
+  const plan2 = planImport(payload, existing, '2026-12-14');
+  check('re-import adds no duplicate store/product/list items', plan2.newStores.length === 0 && plan2.newProducts.length === 0 && plan2.newList === null && plan2.newListItems.length === 0, plan2.result);
 }
 
 console.log(`\n${failures === 0 ? 'ALL TESTS PASSED' : `${failures} TEST(S) FAILED`}`);

@@ -26,8 +26,11 @@ import {
   userSettingsRepo,
 } from '../repositories/repos';
 import { ensureSeedData } from '../repositories/seed';
+import { importFromUrl, type ImportResult } from '../lib/importFromUrl';
 
 ensureSeedData();
+// リンク取り込み（?import=）は state 初期化前に済ませ、初期値が取り込み後データを拾う
+export const initialImportResult: ImportResult | null = importFromUrl();
 
 interface AppDataValue {
   chains: Chain[];
