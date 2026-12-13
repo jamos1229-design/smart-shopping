@@ -37,6 +37,10 @@ export interface ImportResult {
   newStores: number;
   newPriceRecords: number;
   listName: string;
+  /** 取り込んだ商品の一覧（名前と税込価格。価格なしは null） */
+  items: { name: string; taxIncludedPrice: number | null; store: string | null }[];
+  /** 価格が付いた商品の税込合計 */
+  totalTaxIncluded: number;
 }
 
 /** base64url文字列をUTF-8 JSONとして復号する。失敗時はnull */
@@ -168,7 +172,13 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
         createdAt: new Date().toISOString(),
       });
     }
-    return product;
+    const rate = item.taxRate === 8 ? 0.08 : 0.1;
+    return {
+      product,
+      name: item.name,
+      taxIncludedPrice: item.price != null && store ? Math.round(item.price * (1 + rate)) : null,
+      store: item.store ?? null,
+    };
   });
 
   // 今日の日付のリストがあれば再利用、なければ新規作成
@@ -191,7 +201,7 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
       .map((i) => i.productId as string),
   );
   const newListItems: ShoppingListItem[] = [];
-  for (const product of resolved) {
+  for (const { product } of resolved) {
     if (existingItemProductIds.has(product.productId)) continue;
     existingItemProductIds.add(product.productId);
     newListItems.push({
@@ -221,6 +231,8 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
       newStores: newStores.length,
       newPriceRecords: newPriceRecords.length,
       listName: list.name,
+      items: resolved.map(({ name, taxIncludedPrice, store }) => ({ name, taxIncludedPrice, store })),
+      totalTaxIncluded: resolved.reduce((sum, i) => sum + (i.taxIncludedPrice ?? 0), 0),
     },
   };
 }

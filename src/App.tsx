@@ -44,23 +44,40 @@ function AppShell() {
             role="status"
             style={{
               margin: '12px 16px 0',
-              padding: '12px 16px',
+              padding: '16px',
               borderRadius: 12,
               background: '#e6f4ea',
+              border: '2px solid #2e7d32',
               color: '#14532d',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 12,
             }}
           >
-            <span>
-              {initialImportResult.addedItems}件取り込みました
-              {initialImportResult.newPriceRecords > 0 && `（価格${initialImportResult.newPriceRecords}件も記録）`}
-            </span>
-            <button type="button" onClick={() => setShowImportBanner(false)} aria-label="閉じる">
-              ✕
-            </button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <strong style={{ fontSize: 18 }}>
+                ✅ {initialImportResult.items.length}件取り込みました
+              </strong>
+              <button type="button" onClick={() => setShowImportBanner(false)} aria-label="閉じる">
+                ✕
+              </button>
+            </div>
+            <ul style={{ margin: '10px 0 0', paddingLeft: 20, lineHeight: 1.7 }}>
+              {initialImportResult.items.map((item, i) => (
+                <li key={i}>
+                  {item.name}
+                  {item.store && `（${item.store}）`}
+                  {item.taxIncludedPrice != null
+                    ? `　${item.taxIncludedPrice.toLocaleString()}円`
+                    : '　金額なし'}
+                </li>
+              ))}
+            </ul>
+            {initialImportResult.totalTaxIncluded > 0 && (
+              <div style={{ marginTop: 10, fontWeight: 'bold', fontSize: 16 }}>
+                合計 {initialImportResult.totalTaxIncluded.toLocaleString()}円（税込）
+              </div>
+            )}
+            <div style={{ marginTop: 6, fontSize: 13 }}>
+              商品・店舗・金額は登録済みです。下の「商品」でも確認できます。
+            </div>
           </div>
         )}
         {tab === 'today' && <TodayPage />}

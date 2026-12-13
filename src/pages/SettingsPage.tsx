@@ -75,6 +75,16 @@ export function SettingsPage() {
 
   return (
     <div>
+      <div className="section-title">アプリの版</div>
+      <div className="card">
+        <h2>更新日時</h2>
+        <p style={{ fontSize: 18, fontWeight: 'bold', margin: '8px 0' }}>
+          {new Date(__BUILD_TIME__).toLocaleString('ja-JP')}
+        </p>
+        <p style={{ margin: 0 }}>
+          この日時が新しければ、新しい画面です。古いままなら、アプリを完全に閉じて開き直してください。
+        </p>
+      </div>
       <div className="section-title">買い物の設定</div>
       <div className="card">
         <h2>店舗数のバランス</h2>
