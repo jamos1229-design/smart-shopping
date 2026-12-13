@@ -58,6 +58,20 @@ export function decodeImportParam(param: string): ImportPayload | null {
   }
 }
 
+/**
+ * 貼り付けられた文字列から import パラメータを取り出す（純粋関数・テスト対象）。
+ * 取り込みリンク全体（URL）、?import=...、import=...、パラメータだけ、のどれでも受け付ける。
+ * 取り出せなければ null。
+ */
+export function extractImportParam(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/(?:^|[?&#\s])import=([A-Za-z0-9\-_]+={0,2})/);
+  if (match) return match[1];
+  if (/^[A-Za-z0-9\-_]+={0,2}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
 export interface ExistingData {
   stores: Store[];
   categories: Category[];
@@ -237,6 +251,45 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
   };
 }
 
+function applyImportPlan(plan: ImportPlan): ImportResult {
+  plan.newStores.forEach((s) => storesRepo.upsert(s));
+  plan.newCategories.forEach((c) => categoriesRepo.upsert(c));
+  plan.newProducts.forEach((p) => productsRepo.upsert(p));
+  plan.newPriceRecords.forEach((r) => priceRecordsRepo.upsert(r));
+  if (plan.newList) shoppingListsRepo.upsert(plan.newList);
+  plan.newListItems.forEach((i) => shoppingListItemsRepo.upsert(i));
+  return plan.result;
+}
+
+function importPayload(payload: ImportPayload): ImportResult {
+  const plan = planImport(
+    payload,
+    {
+      stores: storesRepo.list(),
+      categories: categoriesRepo.list(),
+      products: productsRepo.list(),
+      shoppingLists: shoppingListsRepo.list(),
+      shoppingListItems: shoppingListItemsRepo.list(),
+    },
+    todayISODate(),
+  );
+  return applyImportPlan(plan);
+}
+
+/**
+ * 貼り付けられたリンク（またはパラメータだけ）から取り込む。
+ * iOSではホーム画面PWAとSafariで保存場所が分かれるため、
+ * リンクをタップする代わりにアプリの中で貼り付けて取り込むための入口。
+ * 読み取れなければ null。
+ */
+export function importFromText(text: string): ImportResult | null {
+  const param = extractImportParam(text);
+  if (!param) return null;
+  const payload = decodeImportParam(param);
+  if (!payload || payload.items.length === 0) return null;
+  return importPayload(payload);
+}
+
 /**
  * URLの ?import= を読み取り、取り込んでパラメータを消す。
  * 取り込みが無ければ null。AppDataProvider の初期化前に呼ぶこと
@@ -255,25 +308,5 @@ export function importFromUrl(): ImportResult | null {
 
   const payload = decodeImportParam(param);
   if (!payload) return null;
-
-  const plan = planImport(
-    payload,
-    {
-      stores: storesRepo.list(),
-      categories: categoriesRepo.list(),
-      products: productsRepo.list(),
-      shoppingLists: shoppingListsRepo.list(),
-      shoppingListItems: shoppingListItemsRepo.list(),
-    },
-    todayISODate(),
-  );
-
-  plan.newStores.forEach((s) => storesRepo.upsert(s));
-  plan.newCategories.forEach((c) => categoriesRepo.upsert(c));
-  plan.newProducts.forEach((p) => productsRepo.upsert(p));
-  plan.newPriceRecords.forEach((r) => priceRecordsRepo.upsert(r));
-  if (plan.newList) shoppingListsRepo.upsert(plan.newList);
-  plan.newListItems.forEach((i) => shoppingListItemsRepo.upsert(i));
-
-  return plan.result;
+  return importPayload(payload);
 }

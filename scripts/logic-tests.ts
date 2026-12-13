@@ -755,7 +755,7 @@ check(
 
 // --- Link import (?import=) ---
 {
-  const { decodeImportParam, planImport } = await import('../src/lib/importFromUrl');
+  const { decodeImportParam, planImport, extractImportParam } = await import('../src/lib/importFromUrl');
   const payload = {
     listName: '買い物リスト',
     items: [
@@ -784,6 +784,16 @@ check(
     shoppingListItems: plan.newListItems,
   };
   const plan2 = planImport(payload, existing, '2026-12-14');
+  check('extract param from full URL', extractImportParam(`https://jamos1229-design.github.io/smart-shopping/?import=${encoded}`) === encoded);
+  check('extract param from URL with other params', extractImportParam(`https://example.com/?foo=1&import=${encoded}&bar=2`) === encoded);
+  check('extract param from ?import= form', extractImportParam(`?import=${encoded}`) === encoded);
+  check('extract param from import= form', extractImportParam(`import=${encoded}`) === encoded);
+  check('extract param from raw param only', extractImportParam(encoded) === encoded);
+  check('extract param trims whitespace', extractImportParam(`  https://example.com/?import=${encoded}  \n`) === encoded);
+  check('extract param rejects plain text', extractImportParam('これはリンクではありません') === null);
+  check('extract param rejects empty', extractImportParam('   ') === null);
+  check('extracted param decodes', decodeImportParam(extractImportParam(`https://example.com/?import=${encoded}`) ?? '')?.items.length === 2);
+
   check('re-import adds no duplicate store/product/list items', plan2.newStores.length === 0 && plan2.newProducts.length === 0 && plan2.newList === null && plan2.newListItems.length === 0, plan2.result);
 }
 

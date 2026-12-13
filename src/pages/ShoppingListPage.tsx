@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { generateId, todayISODate } from '../lib/id';
 import type { ItemSelectionType, ShoppingListItem } from '../types';
+import type { ImportResult } from '../lib/importFromUrl';
 
 export function ShoppingListPage() {
   const {
@@ -16,6 +17,7 @@ export function ShoppingListPage() {
     saveShoppingListItem,
     removeShoppingListItem,
     toggleItemPurchased,
+    importPastedLink,
   } = useAppData();
   const { list, items, selectedListId, setSelectedListId } = useActiveShoppingList();
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -27,6 +29,21 @@ export function ShoppingListPage() {
   const [minVolume, setMinVolume] = useState('');
   const [desiredSpec, setDesiredSpec] = useState('');
   const [memo, setMemo] = useState('');
+  const [pasteText, setPasteText] = useState('');
+  const [pasteResult, setPasteResult] = useState<ImportResult | null>(null);
+  const [pasteError, setPasteError] = useState(false);
+
+  function handlePasteImport() {
+    const result = importPastedLink(pasteText);
+    if (!result) {
+      setPasteResult(null);
+      setPasteError(true);
+      return;
+    }
+    setPasteError(false);
+    setPasteResult(result);
+    setPasteText('');
+  }
 
   function resetForm() {
     setSelectionType('product');
@@ -109,6 +126,64 @@ export function ShoppingListPage() {
 
   return (
     <div>
+      <div className="card">
+        <h2>🔗 リンクを取り込む</h2>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Museから届いた取り込みリンクを、ここに貼り付けてください。商品・お店・金額が入ります。
+        </p>
+        <textarea
+          value={pasteText}
+          onChange={(e) => setPasteText(e.target.value)}
+          placeholder="リンクをここに貼り付け"
+          rows={3}
+          style={{ width: '100%', boxSizing: 'border-box', fontSize: 14, padding: 10, borderRadius: 8 }}
+        />
+        <button
+          type="button"
+          className="toolbar-btn toolbar-btn-primary toolbar-btn-wide"
+          style={{ marginTop: 8, width: '100%' }}
+          onClick={handlePasteImport}
+          disabled={pasteText.trim() === ''}
+        >
+          取り込む
+        </button>
+        {pasteError && (
+          <div role="alert" style={{ marginTop: 10, padding: 12, borderRadius: 8, background: '#fdecea', border: '2px solid #c62828', color: '#7f1d1d' }}>
+            リンクを読み取れませんでした。リンク全体をコピーして、もう一度貼り付けてください。
+          </div>
+        )}
+        {pasteResult && (
+          <div
+            role="status"
+            style={{ marginTop: 10, padding: 16, borderRadius: 12, background: '#e6f4ea', border: '2px solid #2e7d32', color: '#14532d' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <strong style={{ fontSize: 18 }}>✅ {pasteResult.items.length}件取り込みました</strong>
+              <button type="button" onClick={() => setPasteResult(null)} aria-label="閉じる">
+                ✕
+              </button>
+            </div>
+            <ul style={{ margin: '10px 0 0', paddingLeft: 20, lineHeight: 1.7 }}>
+              {pasteResult.items.map((item, i) => (
+                <li key={i}>
+                  {item.name}
+                  {item.store && `（${item.store}）`}
+                  {item.taxIncludedPrice != null ? `　${item.taxIncludedPrice.toLocaleString()}円` : '　金額なし'}
+                </li>
+              ))}
+            </ul>
+            {pasteResult.totalTaxIncluded > 0 && (
+              <div style={{ marginTop: 10, fontWeight: 'bold', fontSize: 16 }}>
+                合計 {pasteResult.totalTaxIncluded.toLocaleString()}円（税込）
+              </div>
+            )}
+            <div style={{ marginTop: 6, fontSize: 13 }}>
+              商品・店舗・金額は登録済みです。下の「商品」でも確認できます。
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="card" onClick={() => setListPickerOpen(true)} style={{ cursor: 'pointer' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>

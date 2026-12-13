@@ -26,7 +26,7 @@ import {
   userSettingsRepo,
 } from '../repositories/repos';
 import { ensureSeedData } from '../repositories/seed';
-import { importFromUrl, type ImportResult } from '../lib/importFromUrl';
+import { importFromText, importFromUrl, type ImportResult } from '../lib/importFromUrl';
 
 ensureSeedData();
 // リンク取り込み（?import=）は state 初期化前に済ませ、初期値が取り込み後データを拾う
@@ -65,6 +65,8 @@ interface AppDataValue {
   saveFavoriteProduct: (favorite: FavoriteProduct) => void;
   removeFavoriteProduct: (favoriteProductId: string) => void;
   saveUserSettings: (settings: UserSettings) => void;
+  /** 貼り付けられた取り込みリンクから取り込む。読み取れなければ null */
+  importPastedLink: (text: string) => ImportResult | null;
 }
 
 const AppDataContext = createContext<AppDataValue | null>(null);
@@ -174,6 +176,19 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     setFavoriteProducts(favoriteProductsRepo.list());
   }, []);
 
+  const importPastedLink = useCallback((text: string): ImportResult | null => {
+    const result = importFromText(text);
+    if (!result) return null;
+    // リロードなしで商品・リスト等に見えるよう state を読み直す
+    setStores(storesRepo.list());
+    setCategories(categoriesRepo.list());
+    setProducts(productsRepo.list());
+    setPriceRecords(priceRecordsRepo.list());
+    setShoppingLists(shoppingListsRepo.list());
+    setShoppingListItems(shoppingListItemsRepo.list());
+    return result;
+  }, []);
+
   const saveUserSettings = useCallback((settings: UserSettings) => {
     userSettingsRepo.save(settings);
     setUserSettings(settings);
@@ -212,6 +227,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       saveFavoriteProduct,
       removeFavoriteProduct,
       saveUserSettings,
+      importPastedLink,
     }),
     [
       chains,
@@ -245,6 +261,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       saveFavoriteProduct,
       removeFavoriteProduct,
       saveUserSettings,
+      importPastedLink,
     ],
   );
 
