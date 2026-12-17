@@ -23,6 +23,12 @@ export interface ImportItem {
   /** 税抜価格。null・未指定なら価格記録は作らない */
   price?: number | null;
   store?: string | null;
+  storeAddress?: string | null;
+  storePostalCode?: string | null;
+  storePhone?: string | null;
+  storeType?: string | null;
+  storeLat?: number | null;
+  storeLng?: number | null;
   /** 8 または 10 */
   taxRate?: number | null;
   /** カテゴリー名。指定があれば商品名からの推定より優先する */
@@ -133,9 +139,26 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
   const newProducts: Product[] = [];
   const newPriceRecords: PriceRecord[] = [];
 
-  const resolveStore = (storeName: string): Store => {
+  const resolveStore = (storeName: string, item?: ImportItem): Store => {
     const found = stores.find((s) => s.displayName === storeName);
-    if (found) return found;
+    if (found) {
+      const filled: Store = {
+        ...found,
+        address: found.address || item?.storeAddress || '',
+        postalCode: found.postalCode || item?.storePostalCode || '',
+        phone: found.phone || item?.storePhone || '',
+        storeType: (found.storeType === 'other' && item?.storeType ? item.storeType : found.storeType) as Store['storeType'],
+        lat: found.lat ?? item?.storeLat ?? null,
+        lng: found.lng ?? item?.storeLng ?? null,
+      };
+      if (JSON.stringify(filled) !== JSON.stringify(found)) {
+        const idx = stores.indexOf(found);
+        stores[idx] = filled;
+        newStores.push(filled);
+        return filled;
+      }
+      return found;
+    }
     let chain = chains.find((c) => c.name === storeName);
     if (!chain) {
       chain = { chainId: generateId(), name: storeName, memo: '' };
@@ -148,12 +171,12 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
       chainName: storeName,
       branchName: '',
       displayName: storeName,
-      storeType: 'other',
-      address: '',
-      postalCode: '',
-      lat: null,
-      lng: null,
-      phone: '',
+      storeType: (item?.storeType || 'other') as Store['storeType'],
+      address: item?.storeAddress || '',
+      postalCode: item?.storePostalCode || '',
+      lat: item?.storeLat ?? null,
+      lng: item?.storeLng ?? null,
+      phone: item?.storePhone || '',
       businessHours: '',
       hasParking: false,
       isFavorite: false,
@@ -202,7 +225,7 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
 
   const resolved = validItems.map((item) => {
     const product = resolveProduct(item);
-    const store = item.store ? resolveStore(item.store) : null;
+    const store = item.store ? resolveStore(item.store, item) : null;
     if (item.price != null && store) {
       const rate = item.taxRate === 8 ? 0.08 : 0.1;
       const taxIncludedPrice = Math.round(item.price * (1 + rate));
