@@ -328,19 +328,63 @@ function applyImportPlan(plan: ImportPlan): ImportResult {
 }
 
 export function repairOrphanStores(): void {
+  // 同名チェーンを1つにまとめ、店舗の所属を寄せる
   const chains = chainsRepo.list();
-  const chainIds = new Set(chains.map((c) => c.chainId));
-  for (const store of storesRepo.list()) {
-    if (store.chainId && chainIds.has(store.chainId)) continue;
+  const chainByName = new Map<string, Chain>();
+  const chainRemap = new Map<string, string>();
+  for (const chain of chains) {
+    const kept = chainByName.get(chain.name);
+    if (kept) {
+      chainRemap.set(chain.chainId, kept.chainId);
+      chainsRepo.remove(chain.chainId);
+    } else {
+      chainByName.set(chain.name, chain);
+    }
+  }
+  let stores = storesRepo.list().map((store) => {
+    const chainId = chainRemap.get(store.chainId) ?? store.chainId;
+    return chainId === store.chainId ? store : { ...store, chainId };
+  });
+  // チェーン未所属の店舗にチェーンを作る
+  const chainIds = new Set([...chainByName.values()].map((c) => c.chainId));
+  stores = stores.map((store) => {
+    if (store.chainId && chainIds.has(store.chainId)) return store;
     const name = store.chainName || store.displayName;
-    let chain = chains.find((c) => c.name === name);
+    let chain = chainByName.get(name);
     if (!chain) {
       chain = { chainId: generateId(), name, memo: '' };
-      chains.push(chain);
+      chainByName.set(name, chain);
+      chainIds.add(chain.chainId);
       chainsRepo.upsert(chain);
     }
-    storesRepo.upsert({ ...store, chainId: chain.chainId, chainName: name });
+    return { ...store, chainId: chain.chainId, chainName: name };
+  });
+  // 同名店舗を1つにまとめ、価格記録の参照を寄せる
+  const storeByName = new Map<string, Store>();
+  const storeRemap = new Map<string, string>();
+  for (const store of stores) {
+    const kept = storeByName.get(store.displayName);
+    if (!kept) {
+      storeByName.set(store.displayName, store);
+      continue;
+    }
+    const merged: Store = {
+      ...kept,
+      address: kept.address || store.address,
+      postalCode: kept.postalCode || store.postalCode,
+      phone: kept.phone || store.phone,
+      lat: kept.lat ?? store.lat,
+      lng: kept.lng ?? store.lng,
+      branchName: kept.branchName || store.branchName,
+    };
+    storeByName.set(store.displayName, merged);
+    storeRemap.set(store.storeId, kept.storeId);
   }
+  for (const record of priceRecordsRepo.list()) {
+    const storeId = storeRemap.get(record.storeId);
+    if (storeId) priceRecordsRepo.upsert({ ...record, storeId });
+  }
+  storesRepo.replaceAll([...storeByName.values()]);
 }
 
 function importPayload(payload: ImportPayload): ImportResult {
