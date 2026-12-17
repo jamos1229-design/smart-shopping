@@ -363,9 +363,10 @@ export function repairOrphanStores(): void {
   const storeByName = new Map<string, Store>();
   const storeRemap = new Map<string, string>();
   for (const store of stores) {
-    const kept = storeByName.get(store.displayName);
+    const key = store.displayName.replace(/店$/, '');
+    const kept = storeByName.get(key);
     if (!kept) {
-      storeByName.set(store.displayName, store);
+      storeByName.set(key, store);
       continue;
     }
     const merged: Store = {
@@ -377,7 +378,7 @@ export function repairOrphanStores(): void {
       lng: kept.lng ?? store.lng,
       branchName: kept.branchName || store.branchName,
     };
-    storeByName.set(store.displayName, merged);
+    storeByName.set(store.displayName.replace(/店$/, ''), merged.address ? merged : { ...merged, displayName: kept.displayName });
     storeRemap.set(store.storeId, kept.storeId);
   }
   for (const record of priceRecordsRepo.list()) {
