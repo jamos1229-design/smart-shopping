@@ -26,11 +26,13 @@ import {
   userSettingsRepo,
 } from '../repositories/repos';
 import { ensureSeedData } from '../repositories/seed';
-import { importFromText, importFromUrl, repairProductCategories, type ImportResult } from '../lib/importFromUrl';
+import { importFromText, importFromUrl, repairOrphanStores, repairProductCategories, type ImportResult } from '../lib/importFromUrl';
 
 ensureSeedData();
 // 全商品のカテゴリーと比較単位を、推定と明らかに違う場合だけ直す（冪等）
 repairProductCategories();
+// チェーン未所属の店舗（旧取り込み分）をチェーン付きに直す（冪等）
+repairOrphanStores();
 // リンク取り込み（?import=）は state 初期化前に済ませ、初期値が取り込み後データを拾う
 export const initialImportResult: ImportResult | null = importFromUrl();
 

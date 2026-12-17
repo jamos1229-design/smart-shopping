@@ -1,6 +1,7 @@
-import type { Category, ComparisonUnit, PriceRecord, Product, ShoppingList, ShoppingListItem, Store } from '../types';
+import type { Category, Chain, ComparisonUnit, PriceRecord, Product, ShoppingList, ShoppingListItem, Store } from '../types';
 import {
   categoriesRepo,
+  chainsRepo,
   priceRecordsRepo,
   productsRepo,
   shoppingListItemsRepo,
@@ -101,6 +102,7 @@ export function extractImportParam(text: string): string | null {
 }
 
 export interface ExistingData {
+  chains?: Chain[];
   stores: Store[];
   categories: Category[];
   products: Product[];
@@ -109,6 +111,7 @@ export interface ExistingData {
 }
 
 export interface ImportPlan {
+  newChains: Chain[];
   newStores: Store[];
   newCategories: Category[];
   newProducts: Product[];
@@ -120,6 +123,8 @@ export interface ImportPlan {
 
 /** 既存データと照合して、追加すべきエンティティを組み立てる（純粋関数・テスト対象） */
 export function planImport(payload: ImportPayload, existing: ExistingData, today: string): ImportPlan {
+  const chains = [...(existing.chains ?? [])];
+  const newChains: Chain[] = [];
   const stores = [...existing.stores];
   const categories = [...existing.categories];
   const products = [...existing.products];
@@ -131,9 +136,15 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
   const resolveStore = (storeName: string): Store => {
     const found = stores.find((s) => s.displayName === storeName);
     if (found) return found;
+    let chain = chains.find((c) => c.name === storeName);
+    if (!chain) {
+      chain = { chainId: generateId(), name: storeName, memo: '' };
+      chains.push(chain);
+      newChains.push(chain);
+    }
     const store: Store = {
       storeId: generateId(),
-      chainId: '',
+      chainId: chain.chainId,
       chainName: storeName,
       branchName: '',
       displayName: storeName,
@@ -263,6 +274,7 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
   }
 
   return {
+    newChains,
     newStores,
     newCategories,
     newProducts,
@@ -282,6 +294,7 @@ export function planImport(payload: ImportPayload, existing: ExistingData, today
 }
 
 function applyImportPlan(plan: ImportPlan): ImportResult {
+  plan.newChains.forEach((c) => chainsRepo.upsert(c));
   plan.newStores.forEach((s) => storesRepo.upsert(s));
   plan.newCategories.forEach((c) => categoriesRepo.upsert(c));
   plan.newProducts.forEach((p) => productsRepo.upsert(p));
@@ -291,10 +304,28 @@ function applyImportPlan(plan: ImportPlan): ImportResult {
   return plan.result;
 }
 
+export function repairOrphanStores(): void {
+  const chains = chainsRepo.list();
+  const chainIds = new Set(chains.map((c) => c.chainId));
+  for (const store of storesRepo.list()) {
+    if (store.chainId && chainIds.has(store.chainId)) continue;
+    const name = store.chainName || store.displayName;
+    let chain = chains.find((c) => c.name === name);
+    if (!chain) {
+      chain = { chainId: generateId(), name, memo: '' };
+      chains.push(chain);
+      chainsRepo.upsert(chain);
+    }
+    storesRepo.upsert({ ...store, chainId: chain.chainId, chainName: name });
+  }
+}
+
 function importPayload(payload: ImportPayload): ImportResult {
+  repairOrphanStores();
   const plan = planImport(
     payload,
     {
+      chains: chainsRepo.list(),
       stores: storesRepo.list(),
       categories: categoriesRepo.list(),
       products: productsRepo.list(),
